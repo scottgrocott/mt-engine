@@ -20,8 +20,7 @@
     #top-bar select:hover, #top-bar button:hover { background: #1a3a1a; }
     #top-bar .title { color: #4a7a4a; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; }
     #renderCanvas {
-      width: 100vw; height: 100vh; display: block;
-      touch-action: none; margin-top: 0;
+      width: 100vw; height: 100vh; display: block; touch-action: none;
     }
     #hud {
       position: fixed; top: 42px; left: 12px; z-index: 9000;
@@ -53,12 +52,43 @@
       border: 1px solid #2a4a2a; border-radius: 2px;
     }
   </style>
-  <!-- CDN: Babylon core → loaders → materials → physics → AI → audio -->
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
   <script src="https://cdn.babylonjs.com/materialsLibrary/babylonjs.materials.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+  <script>
+    // Populate config-select with engine-relative paths once main.js sets ENGINE_ROOT.
+    // main.js dispatches 'engine-ready' after it resolves ENGINE_ROOT.
+    // The select also always includes a "Local (game-config.json)" option.
+    window._ENGINE_CONFIGS = [
+      { label: 'Test / Sandbox',  file: 'test.json'           },
+      { label: 'Drone Wars',      file: 'drone_wars.json'     },
+      { label: 'Car Wars',        file: 'car_wars.json'       },
+      { label: 'Forklift Wars',   file: 'forklift_wars.json'  },
+      { label: 'Metal Throne',    file: 'metal_throne.json'   },
+    ];
+
+    window.addEventListener('engine-ready', (e) => {
+      const root   = e.detail.engineRoot;
+      const select = document.getElementById('config-select');
+      select.innerHTML = '';
+
+      // Local config option first
+      const localOpt = document.createElement('option');
+      localOpt.value = 'game-config.json';
+      localOpt.textContent = '📦 Local (game-config.json)';
+      select.appendChild(localOpt);
+
+      for (const cfg of window._ENGINE_CONFIGS) {
+        const opt = document.createElement('option');
+        opt.value = `${root}/assets/configs/${cfg.file}`;
+        opt.textContent = cfg.label;
+        select.appendChild(opt);
+      }
+    });
+  </script>
 </head>
 <body>
   <div id="loading-screen">
@@ -70,15 +100,12 @@
   <div id="top-bar">
     <span class="title">Metal Throne Engine</span>
     <select id="config-select">
-      <option value="assets/configs/test.json">Test / Sandbox</option>
-      <option value="assets/configs/drone_wars.json">Drone Wars</option>
-      <option value="assets/configs/car_wars.json">Car Wars</option>
-      <option value="assets/configs/forklift_wars.json">Forklift Wars</option>
-      <option value="assets/configs/metal_throne.json">Metal Throne</option>
+      <option value="">Loading...</option>
     </select>
     <button id="btn-editor">⚙ Editor (F)</button>
     <button id="btn-audio">🔊 Audio</button>
     <button id="btn-save">💾 Save JSON</button>
+    <button id="btn-deploy">📦 Export Game</button>
     <button id="btn-help">? Help</button>
   </div>
 
@@ -94,13 +121,12 @@
     <div class="hud-row">
       <span class="hud-label">POS</span><span id="hud-pos">0,0,0</span>
     </div>
-    <div class="hud-row">
-      <span id="hud-status"></span>
-    </div>
+    <div class="hud-row"><span id="hud-status"></span></div>
   </div>
 
   <canvas id="minimap-canvas" width="220" height="220"></canvas>
 
-  <script type="module" src="./main.js"></script>
+  <!-- src is relative to THIS index.html — works in any directory -->
+  <script type="module" src="main.js"></script>
 </body>
 </html>

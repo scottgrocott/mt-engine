@@ -40,7 +40,48 @@ import { initEditor, tickEditor, onFreeCamEnter, onFreeCamExit, initEditorScene 
 import { camera } from './core.js';
 import { initSky } from './sky.js';
 
-const DEFAULT_CONFIG = 'assets/configs/test.json';
+// ENGINE_ROOT: absolute URL base of the engine (where main.js lives).
+// Works regardless of where index.html is served from.
+const _thisScript = document.currentScript ||
+  [...document.querySelectorAll('script[type="module"]')].find(s => s.src && s.src.includes('main.js'));
+const _thisUrl = _thisScript
+  ? new URL(_thisScript.src, window.location.href)
+  : new URL(window.location.href);
+export const ENGINE_ROOT = _thisUrl.href.replace(/\/[^\/]+$/, '');
+
+function _enginePath(rel) { return `${ENGINE_ROOT}/${rel}`; }
+
+// Config loading:
+//   1. Try 'game-config.json' next to index.html (standalone deployment)
+//   2. Fall back to engine default
+const _pageBase = window.location.href.replace(/\/[^\/]*$/, '');
+const LOCAL_CONFIG   = `${_pageBase}/game-config.json`;
+const DEFAULT_CONFIG = _enginePath('assets/configs/test.json');
+
+// GitHub Pages deployment URL for the engine.
+// Set this in localStorage via the editor, or hardcode for your repo.
+// e.g. 'https://username.github.io/engine'
+// When set, exported index.html will reference this URL instead of the dev server.
+function getDeployEngineUrl() {
+  return localStorage.getItem('deploy_engine_url') || ENGINE_ROOT;
+}
+function setDeployEngineUrl(url) {
+  localStorage.setItem('deploy_engine_url', url.replace(/\/$/, ''));
+  console.log('[main] Deploy engine URL set to:', url);
+}
+window.setDeployEngineUrl = setDeployEngineUrl; // expose for editor panel
+
+// Notify index.html of ENGINE_ROOT so config-select can be populated
+window.dispatchEvent(new CustomEvent('engine-ready', { detail: { engineRoot: ENGINE_ROOT } }));
+
+async function _resolveStartConfig() {
+  try {
+    const r = await fetch(LOCAL_CONFIG, { method: 'HEAD' });
+    if (r.ok) { console.log('[main] Local game-config.json found'); return LOCAL_CONFIG; }
+  } catch(e) {}
+  console.log('[main] Using engine default config');
+  return DEFAULT_CONFIG;
+}
 
 // Wait for YUKA CDN global (classic script, may lag behind ES module execution)
 function _waitForYuka(timeoutMs = 10000) {
@@ -93,18 +134,21 @@ async function boot() {
   registerGamepadSpawnEnemyCallback(_spawnEnemy);
 
   setLoadStatus('Loading config...', 15);
-  await loadGameConfig(DEFAULT_CONFIG);
+  await loadGameConfig(await _resolveStartConfig());
 
-  // Wire top-bar
-  document.getElementById('config-select').addEventListener('change', async (e) => {
+  // Wire top-bar — all optional so exported minimal index.html works too
+  document.getElementById('config-select')?.addEventListener('change', async (e) => {
     await loadGameConfig(e.target.value);
   });
-  document.getElementById('btn-editor').addEventListener('click', _freecam);
-  document.getElementById('btn-audio').addEventListener('click', async () => {
+  document.getElementById('btn-editor')?.addEventListener('click', _freecam);
+  document.getElementById('btn-audio')?.addEventListener('click', async () => {
     await _startAudio();
     hudSetStatus('🔊 Audio ON');
   });
-  document.getElementById('btn-save').addEventListener('click', () => {
+  document.getElementById('btn-deploy')?.addEventListener('click', () => {
+    _exportGame();
+  });
+  document.getElementById('btn-save')?.addEventListener('click', () => {
     const blob = new Blob([JSON.stringify(CONFIG, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -199,6 +243,13 @@ async function loadGameConfig(url) {
   await initPhysics();
 
   setLoadStatus('Building terrain', 45);
+  // Prefix relative asset paths with ENGINE_ROOT
+  if (CONFIG.terrain.heightmap && !CONFIG.terrain.heightmap.startsWith('http') && !CONFIG.terrain.heightmap.startsWith('/') && ENGINE_ROOT) {
+    CONFIG.terrain.heightmap = _enginePath(CONFIG.terrain.heightmap);
+  }
+  if (CONFIG.terrain.heightmapUrl && !CONFIG.terrain.heightmapUrl.startsWith('data:') && !CONFIG.terrain.heightmapUrl.startsWith('http') && ENGINE_ROOT) {
+    CONFIG.terrain.heightmapUrl = _enginePath(CONFIG.terrain.heightmapUrl);
+  }
   await loadHeightmap(CONFIG.terrain.heightmap, CONFIG.terrain.size, CONFIG.terrain.heightScale);
   await buildTerrain(scene, CONFIG);
   const terrainMesh = getTerrainMesh();
@@ -291,6 +342,93 @@ async function _startAudio() {
   _audioStarted = true;
   await initAudio();
   initSoundtrack();
+}
+
+// ---- Export Game ----
+function _dl(filename, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+window._exportGameFromEditor = function() { _exportGame(); };
+function _exportGame() {
+  // Build and save a standalone index.html that points back at the engine
+  const engineSrc = getDeployEngineUrl() + '/main.js';
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>${CONFIG.meta?.title || 'Metal Throne Game'}</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body { background:#000; overflow:hidden; font-family:'Courier New',monospace; }
+    #top-bar { position:fixed;top:0;left:0;right:0;z-index:10000;height:36px;
+      background:rgba(8,12,8,0.92);border-bottom:1px solid #2a3a2a;
+      display:flex;align-items:center;gap:12px;padding:0 12px; }
+    #top-bar button { background:#0e1e0e;border:1px solid #3a6a3a;color:#8aee8a;
+      font-family:inherit;font-size:11px;padding:3px 8px;cursor:pointer;border-radius:2px; }
+    #renderCanvas { width:100vw;height:100vh;display:block;touch-action:none; }
+    #hud { position:fixed;top:42px;left:12px;z-index:9000;color:#8aee8a;font-size:11px;
+      pointer-events:none;display:flex;flex-direction:column;gap:4px; }
+    #hud .hud-row { display:flex;gap:10px; }
+    #hud .hud-label { color:#4a7a4a; }
+    #crosshair { position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+      width:16px;height:16px;pointer-events:none;z-index:9000; }
+    #crosshair::before,#crosshair::after { content:'';position:absolute;background:rgba(138,238,138,0.8); }
+    #crosshair::before { width:2px;height:16px;left:7px;top:0; }
+    #crosshair::after  { width:16px;height:2px;top:7px;left:0; }
+    #loading-screen { position:fixed;inset:0;background:#000d00;z-index:99999;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;
+      color:#8aee8a;font-family:'Courier New',monospace; }
+    #loading-screen .load-title { font-size:22px;letter-spacing:0.3em;margin-bottom:18px; }
+    #loading-screen .load-sub   { font-size:11px;color:#4a7a4a;letter-spacing:0.15em; }
+    #loading-bar-wrap { width:280px;height:4px;background:#1a2a1a;border-radius:2px;margin-top:18px; }
+    #loading-bar { height:4px;background:#4aee4a;border-radius:2px;width:0%;transition:width 0.3s; }
+    #minimap-canvas { position:fixed;bottom:12px;right:12px;z-index:9000;border:1px solid #2a4a2a;border-radius:2px; }
+  </style>
+  <script src="https://cdn.babylonjs.com/babylon.js"><\/script>
+  <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"><\/script>
+  <script src="https://cdn.babylonjs.com/materialsLibrary/babylonjs.materials.min.js"><\/script>
+  <script src="https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.min.js"><\/script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"><\/script>
+</head>
+<body>
+  <div id="loading-screen">
+    <div class="load-title">${CONFIG.meta?.title || 'METAL THRONE'}</div>
+    <div class="load-sub" id="load-status">INITIALIZING...</div>
+    <div id="loading-bar-wrap"><div id="loading-bar"></div></div>
+  </div>
+  <div id="top-bar">
+    <button id="btn-audio">🔊 Audio</button>
+    <button id="btn-help">? Help</button>
+  </div>
+  <canvas id="renderCanvas"></canvas>
+  <div id="crosshair"></div>
+  <div id="hud">
+    <div class="hud-row">
+      <span class="hud-label">HP</span><span id="hud-health">100</span>
+      <span class="hud-label">AMMO</span><span id="hud-ammo">∞</span>
+      <span class="hud-label">ENEMIES</span><span id="hud-enemies">0</span>
+    </div>
+    <div class="hud-row"><span class="hud-label">POS</span><span id="hud-pos">0,0,0</span></div>
+    <div class="hud-row"><span id="hud-status"></span></div>
+  </div>
+  <canvas id="minimap-canvas" width="220" height="220"></canvas>
+  <script type="module" src="${engineSrc}"><\/script>
+</body>
+</html>`;
+
+  // Download HTML first, then JSON after a short gap (browser blocks simultaneous downloads)
+  _dl('index.html', new Blob([html], { type: 'text/html' }));
+  setTimeout(() => {
+    _dl('game-config.json', new Blob([JSON.stringify(CONFIG, null, 2)], { type: 'application/json' }));
+    hudSetStatus('📦 Exported! Drop index.html + game-config.json anywhere with a web server.');
+  }, 500);
 }
 
 // Kick off

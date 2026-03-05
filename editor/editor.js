@@ -207,6 +207,45 @@ function _buildPanel() {
     }),
   ]);
 
+  // Section: Deploy
+  _section('DEPLOY', () => {
+    const stored = localStorage.getItem('deploy_engine_url') || '';
+    const urlLabel = _el('div', { style:'font-size:10px;color:#8b8;margin-bottom:4px;' });
+    urlLabel.textContent = 'GitHub Pages engine URL:';
+
+    const urlInp = document.createElement('input');
+    urlInp.type = 'text';
+    urlInp.placeholder = 'https://username.github.io/engine';
+    urlInp.value = stored;
+    Object.assign(urlInp.style, {
+      width:'100%', background:'#0a1a0a', border:'1px solid #3a6a3a',
+      color:'#8aee8a', fontFamily:'inherit', fontSize:'10px',
+      padding:'3px 5px', margin:'2px 0 6px', borderRadius:'2px',
+    });
+
+    const saveBtn = _btn('💾 Save Engine URL', () => {
+      const url = urlInp.value.trim().replace(/\/$/, '');
+      if (!url) { _log('Enter a URL first'); return; }
+      window.setDeployEngineUrl(url);
+      statusEl.textContent = '✔ Saved: ' + url;
+      _log('Deploy URL set: ' + url);
+    });
+
+    const exportBtn = _btn('📦 Export Game (index.html + game-config.json)', () => {
+      if (typeof _exportGameFromEditor === 'function') {
+        _exportGameFromEditor();
+      } else {
+        document.getElementById('btn-deploy')?.click();
+      }
+    });
+
+    const statusEl = _el('div', { style:'font-size:10px;color:#fa8;min-height:12px;margin-top:4px;' });
+    if (stored) statusEl.textContent = 'Engine URL: ' + stored;
+    else statusEl.textContent = 'No URL set — will use current server';
+
+    return [urlLabel, urlInp, saveBtn, exportBtn, statusEl];
+  });
+
   // Section: Log
   _section('LOG', []);
   _logEl = _el('div', { style: 'height:100px;overflow-y:auto;font-size:10px;color:#4aaa4a;border:1px solid #1a2a1a;padding:4px;margin-top:4px;' });
