@@ -1,123 +1,174 @@
 // terrain/terrainMesh.js
-// Manually applies heightmap pixel data to vertex positions.
-// Avoids CreateGroundFromHeightMap entirely — that API's internal image
-// loader silently rejects data URLs in some Babylon builds.
 
 import { getConfig } from '../config.js';
+import { addTerrainCollider } from '../physics.js';
 
-let _mesh = null;
+let _mesh           = null;
 let _groundMaterial = null;
+let _lastImgData    = null;
 
-// ── Image → pixel data ───────────────────────────────────────────────────────
-
-function _loadPixels(dataUrl) {
+function _loadPixels(url) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width  = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext('2d');
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const ctx = c.getContext('2d');
       ctx.drawImage(img, 0, 0);
-      resolve(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      const data = ctx.getImageData(0, 0, c.width, c.height);
+      console.log('[terrain] Pixels loaded:', c.width, 'x', c.height);
+      resolve(data);
     };
-    img.onerror = reject;
-    img.src = dataUrl;
+    img.onerror = (e) => reject(new Error('Image load failed'));
+    img.src = url;
   });
 }
 
-// ── Apply pixel data to an existing updatable GroundMesh ────────────────────
-
-function _applyHeightData(mesh, imgData, sizeX, sizeZ, subdiv, heightScale) {
+function _stampHeights(mesh, imgData, subdiv, heightScale) {
   const positions = mesh.getVerticesData(BABYLON.VertexBuffer.PositionKind);
-  if (!positions) { console.warn('[terrain] No position data on mesh'); return; }
+  if (!positions) { console.error('[terrain] No PositionKind'); return; }
 
+  const verts = subdiv + 1;
   const iw = imgData.width;
   const ih = imgData.height;
 
-  // Ground mesh vertices are laid out in a (subdiv+1) x (subdiv+1) grid
-  const verts = subdiv + 1;
+  let minH = Infinity, maxH = -Infinity;
 
   for (let row = 0; row < verts; row++) {
     for (let col = 0; col < verts; col++) {
-      // UV in [0,1]
-      const u = col / subdiv;
-      const v = row / subdiv;
-
-      // Sample pixel (nearest neighbour)
-      const px = Math.min(Math.floor(u * iw), iw - 1);
-      const py = Math.min(Math.floor(v * ih), ih - 1);
-      const idx = (py * iw + px) * 4;
-      const grey = imgData.data[idx] / 255;   // red channel
-      const h = grey * heightScale;
-
-      // Vertex index in the flat positions array
-      const vi = (row * verts + col) * 3;
-      positions[vi + 1] = h;   // Y component
+      const u    = col / subdiv;
+      const v    = 1.0 - (row / subdiv);   // flip V — BabylonJS ground rows run bottom→top
+      const px   = Math.min(Math.floor(u * iw), iw - 1);
+      const py   = Math.min(Math.floor(v * ih), ih - 1);
+      const grey = imgData.data[(py * iw + px) * 4] / 255;
+      const h    = grey * heightScale;
+      positions[(row * verts + col) * 3 + 1] = h;
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
     }
   }
 
-  mesh.updateVerticesData(BABYLON.VertexBuffer.PositionKind, positions);
+  // Bake minH offset into vertices so lowest point = 0, mesh stays at Y=0
+  if (minH > 0) {
+    for (let i = 1; i < positions.length; i += 3) positions[i] -= minH;
+    minH = 0;
+  }
+
+  mesh.updateVerticesData(BABYLON.VertexBuffer.PositionKind, positions, true);
+  mesh.position.y = 0;   // always at world Y=0
+
+  // Recompute normals so hills are lit correctly
+  const indices = mesh.getIndices();
+  const normals = new Float32Array(positions.length);
+  BABYLON.VertexData.ComputeNormals(positions, indices, normals);
+  mesh.updateVerticesData(BABYLON.VertexBuffer.NormalKind, normals, true);
   mesh.refreshBoundingInfo();
-  console.log('[terrain] Vertex heights applied, scale:', heightScale);
-}
 
-// ── Public API ───────────────────────────────────────────────────────────────
-
-export async function buildTerrain(scene, cfg) {
-  cfg = cfg || getConfig();
-  const t           = cfg.terrain    || {};
-  const sizeX       = t.sizeX        ?? 512;
-  const sizeZ       = t.sizeZ        ?? 512;
-  const subdiv      = t.subdivisions ?? 128;
-  const heightScale = t.heightScale  ?? 50;
-  const heightmapUrl = t.heightmapUrl || null;
-
-  if (_mesh) {
-    _mesh.dispose();
-    _mesh = null;
-  }
-
-  // Always build a flat updatable ground first
-  _mesh = BABYLON.MeshBuilder.CreateGround('terrain', {
-    width: sizeX, height: sizeZ,
-    subdivisions: subdiv,
-    updatable: true,
-  }, scene);
-  console.log('[terrain] Ground mesh created', sizeX, 'x', sizeZ);
-
-  // If we have a heightmap, load pixels and push into vertices
-  if (heightmapUrl) {
-    try {
-      const imgData = await _loadPixels(heightmapUrl);
-      _applyHeightData(_mesh, imgData, sizeX, sizeZ, subdiv, heightScale);
-    } catch (e) {
-      console.warn('[terrain] Heightmap pixel load failed:', e);
-    }
-  }
-
-  _applyMaterial(scene, _mesh);
-  return _mesh;
+  console.log(`[terrain] Heights stamped — scale:${heightScale} min:${minH.toFixed(1)} max:${maxH.toFixed(1)} offset:${(-minH).toFixed(1)} verts:${verts}x${verts}`);
+  return { minH, maxH };
 }
 
 function _applyMaterial(scene, mesh) {
   if (!_groundMaterial) {
     _groundMaterial = new BABYLON.StandardMaterial('terrainMat', scene);
-    _groundMaterial.diffuseColor  = new BABYLON.Color3(0.3, 0.5, 0.2);
+    _groundMaterial.diffuseColor  = new BABYLON.Color3(0.35, 0.52, 0.22);
     _groundMaterial.specularColor = new BABYLON.Color3(0, 0, 0);
+    _groundMaterial.backFaceCulling = false;  // visible from any angle while debugging
   }
   mesh.material        = _groundMaterial;
   mesh.receiveShadows  = true;
   mesh.checkCollisions = true;
+  mesh.isVisible       = true;
+  mesh.isPickable      = true;
+}
+
+export async function buildTerrain(scene, cfg) {
+  cfg = cfg || getConfig();
+  const t            = cfg.terrain    || {};
+  const sizeX        = t.sizeX        ?? 512;
+  const sizeZ        = t.sizeZ        ?? 512;
+  const subdiv       = t.subdivisions ?? 150;
+  const heightScale  = t.heightScale  ?? 50;
+  const heightmapUrl = t.heightmapUrl || null;
+
+  if (_mesh) { _mesh.dispose(); _mesh = null; }
+  _lastImgData = null;
+
+  _mesh = BABYLON.MeshBuilder.CreateGround('terrain', {
+    width:        sizeX,
+    height:       sizeZ,
+    subdivisions: subdiv,
+    updatable:    true,
+  }, scene);
+
+  _mesh.position.set(0, 0, 0);
+  _applyMaterial(scene, _mesh);
+
+  if (heightmapUrl) {
+    try {
+      _lastImgData = await _loadPixels(heightmapUrl);
+      _stampHeights(_mesh, _lastImgData, subdiv, heightScale);
+      // Rebuild physics collider to match new terrain
+      addTerrainCollider(_lastImgData, sizeX, sizeZ, heightScale, 64);
+    } catch(e) {
+      console.warn('[terrain] Heightmap failed:', e.message);
+    }
+  } else {
+    console.log('[terrain] Flat terrain', sizeX, 'x', sizeZ);
+  }
+
+  // Log bounding box so we know where it actually is in world space
+  const bb = _mesh.getBoundingInfo().boundingBox;
+  console.log('[terrain] Mesh bounding box — min:', bb.minimumWorld, 'max:', bb.maximumWorld);
+  console.log('[terrain] Mesh isVisible:', _mesh.isVisible, 'vertices:', _mesh.getTotalVertices());
+
+  return _mesh;
+}
+
+export function rescaleHeights(heightScale) {
+  if (!_mesh || !_lastImgData) { console.warn('[terrain] rescaleHeights: nothing cached'); return; }
+  const cfg    = getConfig();
+  const t      = cfg.terrain || {};
+  const subdiv = t.subdivisions ?? 150;
+  _stampHeights(_mesh, _lastImgData, subdiv, heightScale);
+  if (cfg.terrain) cfg.terrain.heightScale = heightScale;
+  addTerrainCollider(_lastImgData, t.sizeX ?? 512, t.sizeZ ?? 512, heightScale, 64);
 }
 
 export function getTerrainMesh() { return _mesh; }
+export function getTerrainPixelData() { return _lastImgData; }
 
-export async function applyHeightmapFromDataUrl(scene, dataUrl, heightScale) {
+/**
+ * Sample world-space Y at any (x, z) from the cached heightmap.
+ * Returns 0 if no heightmap loaded. Accounts for mesh.position.y offset.
+ * Use this in spawn.js, enemies, flatnav to place things on the surface.
+ */
+export function getTerrainHeightAt(wx, wz) {
+  if (!_lastImgData || !_mesh) return 0;
+  const cfg    = getConfig();
+  const t      = cfg.terrain || {};
+  const sizeX  = t.sizeX  ?? 512;
+  const sizeZ  = t.sizeZ  ?? 512;
+  const scale  = t.heightScale ?? 50;
+  const iw     = _lastImgData.width;
+  const ih     = _lastImgData.height;
+
+  // World → UV [0,1]
+  const u = (wx + sizeX / 2) / sizeX;
+  const v = 1.0 - (wz + sizeZ / 2) / sizeZ;   // same flip as _stampHeights
+
+  const px   = Math.min(Math.max(Math.floor(u * iw), 0), iw - 1);
+  const py   = Math.min(Math.max(Math.floor(v * ih), 0), ih - 1);
+  const grey = _lastImgData.data[(py * iw + px) * 4] / 255;
+
+  return grey * scale;  // mesh.position.y is always 0
+}
+
+export async function applyHeightmapFromDataUrl(scene, dataUrl, heightScale, onReady) {
   const cfg = getConfig();
   if (!cfg.terrain) cfg.terrain = {};
   cfg.terrain.heightmapUrl = dataUrl;
   if (heightScale != null) cfg.terrain.heightScale = heightScale;
-  console.log('[terrain] Applying heightmap dataUrl, scale:', cfg.terrain.heightScale);
   await buildTerrain(scene, cfg);
+  if (onReady) onReady();
 }

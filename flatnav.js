@@ -1,6 +1,6 @@
 // flatnav.js — scan terrain → ground + flight waypoints
 
-import { getHeightAt } from './terrain/heightmap.js';
+import { getTerrainHeightAt } from './terrain/terrainMesh.js';
 import { CONFIG } from './config.js';
 
 // Internal arrays — written by scanFlatAreas(), read via getWaypoints()
@@ -25,12 +25,12 @@ export function scanFlatAreas() {
     for (let zi = 0; zi < GRID_STEPS; zi++) {
       const wx = -half + xi * step + step * 0.5;
       const wz = -half + zi * step + step * 0.5;
-      const wy = getHeightAt(wx, wz);
+      const wy = getTerrainHeightAt(wx, wz);
 
-      const hN = getHeightAt(wx,        wz + step);
-      const hS = getHeightAt(wx,        wz - step);
-      const hE = getHeightAt(wx + step, wz);
-      const hW = getHeightAt(wx - step, wz);
+      const hN = getTerrainHeightAt(wx,        wz + step);
+      const hS = getTerrainHeightAt(wx,        wz - step);
+      const hE = getTerrainHeightAt(wx + step, wz);
+      const hW = getTerrainHeightAt(wx - step, wz);
       const slopeX = (hE - hW) / (2 * step);
       const slopeZ = (hN - hS) / (2 * step);
       const normalY = 1.0 / Math.sqrt(1 + slopeX*slopeX + slopeZ*slopeZ);

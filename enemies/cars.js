@@ -5,7 +5,7 @@ import { physicsWorld, safeVec3 } from '../physics.js';
 import { EnemyBase, distToPlayer, getPlayerPos } from './enemyBase.js';
 import { getEnemies } from './enemyRegistry.js';
 import { getWaypoints } from '../flatnav.js';
-import { getHeightAt } from '../terrain/heightmap.js';
+import { getTerrainHeightAt } from '../terrain/terrainMesh.js';
 
 const PATROL_SPEED = 5;
 const CHASE_SPEED  = 9;
@@ -24,12 +24,8 @@ export function spawnCars(def) {
       : new BABYLON.Vector3((Math.random()-0.5)*60, 0.5, (Math.random()-0.5)*60);
 
     const enemy = new EnemyBase({
-      scene,
-      rapierWorld: physicsWorld,
-      type: 'car',
-      speed: PATROL_SPEED,
-      health: def.health ?? 100,
-      spawnPos,
+      scene, rapierWorld: physicsWorld, type: 'car',
+      speed: PATROL_SPEED, health: def.health ?? 100, spawnPos,
     });
 
     enemy.state = 'patrol';
@@ -41,7 +37,6 @@ export function spawnCars(def) {
 }
 
 function _buildCarMesh(enemy) {
-  // Dispose default placeholder, build car mesh parented to a TransformNode
   if (enemy.mesh) enemy.mesh.dispose();
   const root = new BABYLON.TransformNode('carRoot', scene);
   enemy.mesh = root;
@@ -123,7 +118,7 @@ function _tickCar(enemy, dt, groundWaypoints) {
   if (len > 0.5) {
     const nx = dx/len, nz = dz/len;
     const npx = px + nx*spd*dt;
-    const npy = (getHeightAt ? getHeightAt(px, pz) : 0) + 0.5;
+    const npy = getTerrainHeightAt(px, pz) + 0.5;
     const npz = pz + nz*spd*dt;
     const safe = safeVec3(npx, npy, npz, 'car tick');
     if (safe) {
@@ -133,9 +128,7 @@ function _tickCar(enemy, dt, groundWaypoints) {
         enemy.mesh.rotation.y = Math.atan2(nx, nz);
       }
       enemy._wheelSpin = (enemy._wheelSpin || 0) + spd * dt * 2;
-      if (enemy._wheels) {
-        for (const w of enemy._wheels) w.rotation.x = enemy._wheelSpin;
-      }
+      if (enemy._wheels) for (const w of enemy._wheels) w.rotation.x = enemy._wheelSpin;
     }
   }
 }

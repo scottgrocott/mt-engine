@@ -1,124 +1,105 @@
 // editor/terrainEditor.js
-// Terrain editor panel — heightmap upload, height-scale slider, rebuild button.
-// FIX: previously set config values but never called rebuildTerrain → mesh never changed.
 
-import { getConfig } from '../config.js';
-import { applyHeightmapFromDataUrl } from '../terrain/terrainMesh.js';
+import { getConfig }                                        from '../config.js';
+import { applyHeightmapFromDataUrl, rescaleHeights }        from '../terrain/terrainMesh.js';
 
-let _scene = null;
-let _panel = null;
-let _pendingDataUrl = null;   // holds chosen file's data URL until Apply is clicked
+let _scene          = null;
+let _panel          = null;
+let _pendingDataUrl = null;
 
-export function initTerrainEditor(scene) {
-  _scene = scene;
-}
+export function initTerrainEditor(scene) { _scene = scene; }
 
 export function buildTerrainEditorPanel(container) {
   if (_panel) return;
 
   _panel = document.createElement('div');
-  _panel.style.cssText = 'padding:8px;color:#fff;font-size:13px;';
+  _panel.style.cssText = 'padding:8px;color:#fff;font-size:12px;';
 
-  // ── Height scale slider ──────────────────────────────────────────────────
-  const cfg = getConfig();
+  const cfg          = getConfig();
   const currentScale = cfg.terrain?.heightScale ?? 50;
 
   _panel.innerHTML = `
-    <div style="margin-bottom:8px;font-weight:bold;color:#adf">🏔 Terrain Editor</div>
+    <div style="margin-bottom:8px;font-weight:bold;color:#adf">🏔 Terrain</div>
 
-    <label style="display:block;margin-bottom:4px">
+    <label style="display:block;margin-bottom:6px">
       Height Scale: <span id="te-scale-val">${currentScale}</span>
       <input id="te-scale" type="range" min="1" max="400" value="${currentScale}"
-             style="width:100%;margin-top:2px">
+             style="width:100%;margin-top:2px;accent-color:#4aee4a">
     </label>
 
-    <label style="display:block;margin-bottom:8px;cursor:pointer">
-      <span style="background:#334;padding:3px 8px;border-radius:3px;border:1px solid #556">
+    <label style="display:block;margin-bottom:4px;cursor:pointer">
+      <span style="background:#1a3a1a;border:1px solid #3a6a3a;padding:3px 8px;
+                   border-radius:3px;display:inline-block">
         📂 Choose Heightmap PNG
       </span>
       <input id="te-file" type="file" accept="image/png,image/jpeg" style="display:none">
     </label>
-
-    <div id="te-preview-label" style="font-size:11px;color:#8b8;margin-bottom:6px"></div>
+    <div id="te-file-label" style="font-size:11px;color:#8b8;margin-bottom:6px;min-height:14px"></div>
 
     <button id="te-apply" style="background:#3a5;color:#fff;border:none;padding:4px 12px;
-      border-radius:3px;cursor:pointer;width:100%">
+      border-radius:3px;cursor:pointer;width:100%;margin-bottom:4px">
       Apply to Terrain
     </button>
-    <div id="te-status" style="font-size:11px;color:#fa8;margin-top:4px"></div>
+    <div id="te-status" style="font-size:11px;color:#fa8;min-height:14px"></div>
   `;
 
   container.appendChild(_panel);
 
-  // Scale slider — live preview of value
   const scaleSlider = _panel.querySelector('#te-scale');
   const scaleVal    = _panel.querySelector('#te-scale-val');
+  const fileInput   = _panel.querySelector('#te-file');
+  const fileLabel   = _panel.querySelector('#te-file-label');
+  const applyBtn    = _panel.querySelector('#te-apply');
+  const statusEl    = _panel.querySelector('#te-status');
+
   scaleSlider.addEventListener('input', () => {
     scaleVal.textContent = scaleSlider.value;
   });
 
-  // File picker → read as data URL, store for apply
-  const fileInput    = _panel.querySelector('#te-file');
-  const previewLabel = _panel.querySelector('#te-preview-label');
   fileInput.addEventListener('change', () => {
     const file = fileInput.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload  = (e) => {
       _pendingDataUrl = e.target.result;
-      previewLabel.textContent = `✔ ${file.name} ready — click Apply`;
-      previewLabel.style.color = '#8f8';
+      fileLabel.textContent = `✔ ${file.name} — click Apply`;
+      fileLabel.style.color = '#8f8';
     };
     reader.onerror = () => {
-      previewLabel.textContent = '✘ File read error';
-      previewLabel.style.color = '#f88';
+      fileLabel.textContent = '✘ Read error';
+      fileLabel.style.color = '#f88';
     };
     reader.readAsDataURL(file);
   });
 
-  // Apply button — THIS is the missing link that was never called before
-  const applyBtn = _panel.querySelector('#te-apply');
-  const statusEl = _panel.querySelector('#te-status');
   applyBtn.addEventListener('click', async () => {
-    if (!_scene) {
-      statusEl.textContent = 'Scene not ready.';
-      return;
-    }
+    if (!_scene) { statusEl.textContent = 'Scene not ready.'; return; }
     const scale = parseInt(scaleSlider.value, 10);
 
-    if (!_pendingDataUrl) {
-      // No new file — just update height scale on current config and rebuild
-      const cfg = getConfig();
-      if (!cfg.terrain) cfg.terrain = {};
-      cfg.terrain.heightScale = scale;
-      // If there's already a heightmap url in config, rebuild with new scale
-      if (cfg.terrain.heightmapUrl) {
-        statusEl.textContent = 'Rescaling…';
-        applyBtn.disabled = true;
-        try {
-          await applyHeightmapFromDataUrl(_scene, cfg.terrain.heightmapUrl, scale);
-          statusEl.textContent = `✔ Scale updated to ${scale}`;
-        } catch(e) {
-          statusEl.textContent = '✘ Rebuild failed: ' + e.message;
-        }
-        applyBtn.disabled = false;
-      } else {
-        statusEl.textContent = 'No heightmap loaded yet — choose a PNG first.';
+    applyBtn.disabled = true;
+
+    if (_pendingDataUrl) {
+      // New file — full rebuild
+      statusEl.textContent = 'Building terrain…';
+      try {
+        await applyHeightmapFromDataUrl(_scene, _pendingDataUrl, scale);
+        statusEl.textContent = `✔ Terrain loaded (scale ${scale})`;
+        fileLabel.textContent = '';
+        _pendingDataUrl = null;
+      } catch(e) {
+        statusEl.textContent = '✘ ' + e.message;
       }
-      return;
+    } else {
+      // No new file — just rescale existing heightmap vertices
+      statusEl.textContent = 'Rescaling…';
+      try {
+        rescaleHeights(scale);
+        statusEl.textContent = `✔ Scale → ${scale}`;
+      } catch(e) {
+        statusEl.textContent = '✘ ' + e.message;
+      }
     }
 
-    statusEl.textContent = 'Building terrain…';
-    applyBtn.disabled = true;
-    try {
-      await applyHeightmapFromDataUrl(_scene, _pendingDataUrl, scale);
-      statusEl.textContent = `✔ Terrain updated (scale ${scale})`;
-      previewLabel.textContent = '';
-      _pendingDataUrl = null;
-    } catch (e) {
-      console.error('[terrainEditor] apply failed:', e);
-      statusEl.textContent = '✘ Failed: ' + e.message;
-    }
     applyBtn.disabled = false;
   });
 }

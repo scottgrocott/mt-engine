@@ -10,14 +10,14 @@ import {
   setFreeCamActive,
 } from './input.js';
 import { tickInputGuard, suspendMouse, resumeMouse } from './inputGuard.js';
-import { initPhysics, resetPhysics, stepPhysics, syncPhysicsReads, physicsReady } from './physics.js';
+import { initPhysics, resetPhysics, stepPhysics, syncPhysicsReads, physicsReady, addTerrainCollider } from './physics.js';
 import { initPlayer, tickPlayer, toggleFreeCam, player, playerRig } from './player.js';
 import { initCockpit, tickCockpit, disposeCockpit } from './cockpit.js';
 import { tickHUD, hudSetStatus } from './hud.js';
 import { initLadders, tickLadders, clearLadders } from './ladders.js';
 import { initMinimap, tickMinimap } from './minimap.js';
 import { loadHeightmap } from './terrain/heightmap.js';
-import { buildTerrain, getTerrainMesh } from './terrain/terrainMesh.js';
+import { buildTerrain, getTerrainMesh, getTerrainHeightAt, getTerrainPixelData } from './terrain/terrainMesh.js';
 import { buildTerrainMaterial, applyTerrainMaterial } from './terrain/terrainMaterial.js';
 import { computeTerrainBounds } from './terrain/terrainBounds.js';
 import { scanFlatAreas } from './flatnav.js';
@@ -36,8 +36,9 @@ import { clearShelters, tickShelters } from './shelters/shelters.js';
 import { initAudio } from './audio.js';
 import { initSoundtrack, tickSoundtrack, disposeSoundtrack } from './soundtrack.js';
 import { pollGamepad, releaseGamepadAxes, registerGamepadShootCallback, registerGamepadFreeCamCallback, registerGamepadSpawnEnemyCallback } from './gamepad.js';
-import { initEditor, tickEditor, onFreeCamEnter, onFreeCamExit } from './editor/editor.js';
+import { initEditor, tickEditor, onFreeCamEnter, onFreeCamExit, initEditorScene } from './editor/editor.js';
 import { camera } from './core.js';
+import { initSky } from './sky.js';
 
 const DEFAULT_CONFIG = 'assets/configs/test.json';
 
@@ -79,6 +80,7 @@ function hideLoadingScreen() {
 
 // ---- Boot ----
 async function boot() {
+  initSky();
   setLoadStatus('Setting up look & camera', 5);
   setLookCamera(camera);
 
@@ -114,6 +116,7 @@ async function boot() {
   initEditor(() => playerRig ? {
     x: +playerRig.position.x, y: +playerRig.position.y, z: +playerRig.position.z
   } : { x:0, y:0, z:0 });
+  initEditorScene(scene);
 
   // Start audio on first user gesture
   const _onGesture = async () => {
@@ -201,6 +204,14 @@ async function loadGameConfig(url) {
   const terrainMesh = getTerrainMesh();
   const mat = buildTerrainMaterial(CONFIG.terrain);
   if (terrainMesh) applyTerrainMaterial([terrainMesh]);
+
+  // Build Rapier heightfield collider so player walks on terrain surface
+  const _pixelData = getTerrainPixelData();
+  if (_pixelData) {
+    const t = CONFIG.terrain || {};
+    addTerrainCollider(_pixelData, t.sizeX ?? 512, t.sizeZ ?? 512,
+                       t.heightScale ?? 50, 64);
+  }
 
   setLoadStatus('Scanning navigation', 55);
   scanFlatAreas();

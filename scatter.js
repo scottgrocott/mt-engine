@@ -2,11 +2,10 @@
 
 import { scene } from './core.js';
 import { CONFIG } from './config.js';
-import { getHeightAt } from './terrain/heightmap.js';
+import { getTerrainHeightAt } from './terrain/terrainMesh.js';
 import { euler } from './look.js';
 
-let _instances = [];    // { mesh, wx, wz }
-let _thinBillboards = [];
+let _instances = [];
 
 const CATEGORY_COLORS = {
   vegetation: new BABYLON.Color3(0.15, 0.55, 0.10),
@@ -15,7 +14,6 @@ const CATEGORY_COLORS = {
 };
 
 export async function loadSpriteAssets(layers) {
-  // Placeholder: no actual sprite sheet loading in base build
   return {};
 }
 
@@ -24,7 +22,6 @@ export function scatterProps() {
 
   const layers = CONFIG.scatterLayers || [];
   if (layers.length === 0) {
-    // Default: sparse vegetation
     _scatterLayer({ category: 'vegetation', density: 0.15, minElevation: 0, maxElevation: 1 });
     _scatterLayer({ category: 'rock',       density: 0.04, minElevation: 0, maxElevation: 0.7 });
     return;
@@ -35,43 +32,42 @@ export function scatterProps() {
 }
 
 function _scatterLayer(layer) {
-  const density    = layer.density   || 0.1;
-  const category   = layer.category  || 'vegetation';
-  const size       = CONFIG.terrain.size || 700;
-  const half       = size / 2;
-  const gridCells  = 60;
-  const cellSize   = size / gridCells;
-
-  const color = CATEGORY_COLORS[category] || CATEGORY_COLORS.vegetation;
+  const density   = layer.density  || 0.1;
+  const category  = layer.category || 'vegetation';
+  const size      = CONFIG.terrain.size || 700;
+  const half      = size / 2;
+  const gridCells = 60;
+  const cellSize  = size / gridCells;
+  const color     = CATEGORY_COLORS[category] || CATEGORY_COLORS.vegetation;
 
   for (let xi = 0; xi < gridCells; xi++) {
     for (let zi = 0; zi < gridCells; zi++) {
       if (Math.random() > density) continue;
+
       const wx = -half + xi * cellSize + Math.random() * cellSize;
       const wz = -half + zi * cellSize + Math.random() * cellSize;
-      const wy = getHeightAt(wx, wz);
+      const wy = getTerrainHeightAt(wx, wz);   // ← terrain surface height
 
       const h = 0.5 + Math.random() * 1.2;
       const w = 0.4 + Math.random() * 0.6;
 
-      const mesh = BABYLON.MeshBuilder.CreatePlane(`scatter_${_instances.length}`, { width: w, height: h }, scene);
-      mesh.position.set(wx, wy + h/2, wz);
+      const mesh = BABYLON.MeshBuilder.CreatePlane(
+        `scatter_${_instances.length}`, { width: w, height: h }, scene);
+      mesh.position.set(wx, wy + h / 2, wz);
       mesh.billboardMode = BABYLON.Mesh.BILLBOARDMODE_Y;
 
       const mat = new BABYLON.StandardMaterial(`scatMat_${_instances.length}`, scene);
-      mat.diffuseColor = color.clone().scale(0.8 + Math.random() * 0.4);
+      mat.diffuseColor  = color.clone().scale(0.8 + Math.random() * 0.4);
       mat.backFaceCulling = false;
-      mat.alphaMode = BABYLON.Engine.ALPHA_COMBINE;
-      mesh.material = mat;
+      mat.alphaMode     = BABYLON.Engine.ALPHA_COMBINE;
+      mesh.material     = mat;
 
       _instances.push({ mesh, wx, wz });
     }
   }
 }
 
-export function tickBillboards() {
-  // BabylonJS BILLBOARDMODE_Y handles this automatically
-}
+export function tickBillboards() {}
 
 export function rebuildScatterLayer(layerIndex) {
   clearScatter();

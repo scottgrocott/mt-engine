@@ -2,12 +2,18 @@
 
 import { CONFIG, getConfig } from '../config.js';
 import { playerRig } from '../player.js';
-import { shelters, getShelterDesignIds, spawnShelterByDesign, clearShelters } from '../shelters/shelters.js';
+import { getShelterDesignIds, spawnShelterByDesign, clearShelters } from '../shelters/shelters.js';
 import { capturePlayerPosition } from '../shelters/utils.js';
 import { suspendMouse } from '../inputGuard.js';
 import { getEnemyCount } from '../enemies/enemyRegistry.js';
-import { setShaderLayers } from '../terrain/terrainMaterial.js';
 import { rebuildScatterLayer } from '../scatter.js';
+import { applyHeightmapFromDataUrl, rescaleHeights } from '../terrain/terrainMesh.js';
+import { dropOnStart } from '../spawn.js';
+
+let _scene = null;
+let _pendingHeightmapDataUrl = null;
+
+export function initEditorScene(scene) { _scene = scene; }
 
 const IS_LOCALHOST = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
 
@@ -83,15 +89,65 @@ function _buildPanel() {
   ]);
 
   // Section: Terrain
-  _section('TERRAIN', [
-    _label('Heightmap PNG:'),
-    _fileInput('png', (url) => { _log('Heightmap loaded: ' + url); }),
-    _label('Height Scale:'),
-    _slider('heightScale', CONFIG.terrain.heightScale, 10, 200, (v) => {
-      CONFIG.terrain.heightScale = v;
-      _log('Height scale: ' + v);
-    }),
-  ]);
+  _section('TERRAIN', () => {
+    const scaleVal = _el('span', {});
+    scaleVal.textContent = CONFIG.terrain?.heightScale ?? 50;
+
+    const slider = document.createElement('input');
+    slider.type = 'range'; slider.min = 1; slider.max = 400;
+    slider.value = CONFIG.terrain?.heightScale ?? 50;
+    Object.assign(slider.style, { width:'100%', accentColor:'#4aee4a', margin:'4px 0' });
+    slider.addEventListener('input', () => { scaleVal.textContent = slider.value; });
+
+    const fileLabel = _el('div', { style:'font-size:10px;color:#8b8;margin:3px 0;min-height:12px;' });
+
+    const fileInp = document.createElement('input');
+    fileInp.type = 'file'; fileInp.accept = 'image/png,image/jpeg';
+    Object.assign(fileInp.style, { color:'#8aee8a', fontSize:'10px', width:'100%', margin:'2px 0' });
+    fileInp.addEventListener('change', () => {
+      const file = fileInp.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        _pendingHeightmapDataUrl = e.target.result;
+        fileLabel.textContent = '✔ ' + file.name + ' — click Apply';
+        fileLabel.style.color = '#8f8';
+      };
+      reader.readAsDataURL(file);
+    });
+
+    const statusEl = _el('div', { style:'font-size:10px;color:#fa8;min-height:12px;' });
+
+    const applyBtn = _btn('Apply Terrain', async () => {
+      if (!_scene) { statusEl.textContent = 'Scene not ready'; return; }
+      const scale = parseInt(slider.value, 10);
+      applyBtn.disabled = true;
+      if (_pendingHeightmapDataUrl) {
+        statusEl.textContent = 'Building…';
+        try {
+          await applyHeightmapFromDataUrl(_scene, _pendingHeightmapDataUrl, scale, () => {
+            dropOnStart();   // reposition player onto new terrain surface
+          });
+          statusEl.textContent = '✔ Loaded (scale ' + scale + ')';
+          fileLabel.textContent = '';
+          _pendingHeightmapDataUrl = null;
+          _log('Terrain heightmap applied, scale ' + scale);
+        } catch(e) { statusEl.textContent = '✘ ' + e.message; }
+      } else {
+        rescaleHeights(scale);
+        dropOnStart();       // reposition player after rescale too
+        statusEl.textContent = '✔ Scale → ' + scale;
+        _log('Height scale: ' + scale);
+      }
+      applyBtn.disabled = false;
+    });
+
+    const scaleWrap = _el('div', { style:'display:flex;gap:6px;align-items:center;' });
+    scaleWrap.appendChild(slider);
+    scaleWrap.appendChild(scaleVal);
+
+    return [_label('Heightmap PNG:'), fileInp, fileLabel,
+            _label('Height Scale:'), scaleWrap, applyBtn, statusEl];
+  });
 
   // Section: Scatter
   _section('SCATTER', [

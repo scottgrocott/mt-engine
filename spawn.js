@@ -1,7 +1,7 @@
 // spawn.js — drop player on a suitable start location
 
 import { playerRig, player } from './player.js';
-import { getHeightAt } from './terrain/heightmap.js';
+import { getTerrainHeightAt } from './terrain/terrainMesh.js';
 import { CONFIG } from './config.js';
 import { safeVec3 } from './physics.js';
 
@@ -16,7 +16,7 @@ export function dropOnStart() {
 
 function _dropOnFlat() {
   if (!playerRig) return;
-  const y = getHeightAt(0, 0) + 3;
+  const y = getTerrainHeightAt(0, 0) + 3;
   const safe = safeVec3(0, y, 0, 'dropOnFlat');
   if (!safe) return;
   playerRig.position.set(safe.x, safe.y, safe.z);
@@ -28,13 +28,12 @@ function _dropOnFlat() {
 
 function _dropOnRandomPeak() {
   if (!playerRig) return;
-  // Sample terrain, find a reasonably high point
   const size = CONFIG.terrain.size || 700;
   let bestX = 0, bestZ = 0, bestH = 0;
   for (let i = 0; i < 50; i++) {
     const tx = (Math.random() - 0.5) * size * 0.6;
     const tz = (Math.random() - 0.5) * size * 0.6;
-    const h  = getHeightAt(tx, tz);
+    const h  = getTerrainHeightAt(tx, tz);
     if (h > bestH) { bestH = h; bestX = tx; bestZ = tz; }
   }
   const y = bestH + 3;

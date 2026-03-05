@@ -5,7 +5,7 @@ import { physicsWorld, safeVec3 } from '../physics.js';
 import { EnemyBase, distToPlayer, getPlayerPos } from './enemyBase.js';
 import { getEnemies } from './enemyRegistry.js';
 import { getWaypoints } from '../flatnav.js';
-import { getHeightAt } from '../terrain/heightmap.js';
+import { getTerrainHeightAt } from '../terrain/terrainMesh.js';
 
 const PATROL_SPEED  = 2.5;
 const CHASE_SPEED   = 4;
@@ -24,12 +24,8 @@ export function spawnForklifts(def) {
       : new BABYLON.Vector3((Math.random()-0.5)*60, 0.7, (Math.random()-0.5)*60);
 
     const enemy = new EnemyBase({
-      scene,
-      rapierWorld: physicsWorld,
-      type: 'forklift',
-      speed: PATROL_SPEED,
-      health: def.health ?? 150,
-      spawnPos,
+      scene, rapierWorld: physicsWorld, type: 'forklift',
+      speed: PATROL_SPEED, health: def.health ?? 150, spawnPos,
     });
 
     enemy.state = 'patrol';
@@ -119,7 +115,6 @@ function _tickForklift(enemy, dt, groundWaypoints) {
     }
   }
 
-  // Animate forks
   if (enemy._forkNode) {
     if (enemy._forkRaising) {
       enemy._forkY = Math.min(enemy._forkY + dt * 1.5, 1.8);
@@ -135,7 +130,7 @@ function _tickForklift(enemy, dt, groundWaypoints) {
   if (len > 0.5) {
     const nx = dx/len, nz = dz/len;
     const npx = px + nx*spd*dt;
-    const npy = (getHeightAt ? getHeightAt(px, pz) : 0) + 0.7;
+    const npy = getTerrainHeightAt(px, pz) + 0.7;
     const npz = pz + nz*spd*dt;
     const safe = safeVec3(npx, npy, npz, 'forklift tick');
     if (safe) {
